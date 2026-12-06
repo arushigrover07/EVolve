@@ -286,3 +286,51 @@ test("frontend api: update and delete domain methods issue PUT and DELETE with a
     assert.equal(calls[i].auth, "Bearer operator-session-token");
   }
 });
+
+
+test("frontend api: demo mode lifecycle isolates bookings and sessions without calling fetch", async () => {
+  let fetchCalled = false;
+  const mockFetch = async () => {
+    fetchCalled = true;
+    throw new Error("fetch must not be called in demo mode");
+  };
+
+  const { api } = createApiContext({ fetchMock: mockFetch });
+
+  assert.equal(api.isDemoMode(), false);
+  const demoUser = api.enterDemoMode();
+  assert.equal(api.isDemoMode(), true);
+  assert.equal(demoUser.isDemo, true);
+  assert.equal(api.getAuthUser().isDemo, true);
+
+  // Initial seeded booking
+  const initialBookings = await api.getBookings();
+  assert.equal(initialBookings.length, 1);
+
+  // Create demo booking
+  const created = await api.createBooking({
+    charger_id: 2,
+    start_time: "2026-12-06T12:00:00Z",
+    end_time: "2026-12-06T13:00:00Z",
+    station_name: "Test Hub"
+  });
+  assert.equal(created.user_id, "demo");
+  assert.equal((await api.getBookings()).length, 2);
+
+  // Start & complete demo session
+  const session = await api.startSession(created.id);
+  assert.equal(session.booking_id, created.id);
+  const completed = await api.completeSession(session.id, 10);
+  assert.equal(completed.session.amount, 120);
+
+  // Cancel demo booking
+  const cancelled = await api.deleteBooking(created.id);
+  assert.equal(cancelled.success, true);
+  assert.equal((await api.getBookings()).length, 1);
+
+  // Logout clears demo mode
+  api.logout();
+  assert.equal(api.isDemoMode(), false);
+  assert.equal(api.getAuthUser(), null);
+  assert.equal(fetchCalled, false);
+});

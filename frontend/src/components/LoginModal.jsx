@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { loginUser, verifyMfaCode, setAuthToken, setAuthUser } from '../api';
+import { loginUser, verifyMfaCode, setAuthToken, setAuthUser, enterDemoMode } from '../api';
 
 function LoginModal({ isOpen, onClose, onLoginSuccess }) {
   const [email, setEmail] = useState('demo@evolve.com');
@@ -12,6 +12,12 @@ function LoginModal({ isOpen, onClose, onLoginSuccess }) {
   const [successMsg, setSuccessMsg] = useState(null);
 
   if (!isOpen) return null;
+
+  const handleEnterDemo = () => {
+    const demoUser = enterDemoMode();
+    if (onLoginSuccess) onLoginSuccess(demoUser);
+    handleModalClose();
+  };
 
   const handleModalClose = () => {
     setStep('CREDENTIALS');
@@ -187,7 +193,7 @@ function LoginModal({ isOpen, onClose, onLoginSuccess }) {
             </form>
           ) : (
             /* STEP 1: EMAIL & PASSWORD */
-            <form onSubmit={handleCredentialsSubmit} className="login-form">
+            <> <form onSubmit={handleCredentialsSubmit} className="login-form">
               <div className="form-group" style={{ marginBottom: '16px' }}>
                 <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.85rem', fontWeight: '600', color: 'var(--text-dark)' }}>
                   Email Address
@@ -239,7 +245,21 @@ function LoginModal({ isOpen, onClose, onLoginSuccess }) {
                 </button>
               </div>
             </form>
-          )}
+              <div style={{ marginTop: '18px', paddingTop: '16px', borderTop: '1px solid var(--border-color)', textAlign: 'center' }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleEnterDemo}
+                  disabled={submitting}
+                  style={{ width: '100%' }}
+                >
+                  Try Interactive Demo (No Sign-In Required)
+                </button>
+                <p style={{ margin: '8px 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                  Demo activity is temporary, browser-local, and never touches production data.
+                </p>
+              </div>
+            </>)}
         </div>
       </div>
     </div>

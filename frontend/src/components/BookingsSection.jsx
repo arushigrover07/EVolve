@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { getBookings, deleteBooking } from '../api';
 
-function BookingsSection({ currentUser, onBookNewClick }) {
+function BookingsSection({ currentUser, onBookNewClick, onTryDemo }) {
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(Boolean(currentUser));
   const [error, setError] = useState(null);
@@ -71,7 +71,23 @@ function BookingsSection({ currentUser, onBookNewClick }) {
         <div className="section-header">
           <div>
             <span className="section-eyebrow">SLOT RESERVATIONS</span>
-            <h2 className="section-title">My Bookings & Reservations</h2>
+            <h2 className="section-title">
+              My Bookings & Reservations
+              {currentUser?.isDemo && (
+                <span style={{
+                  marginLeft: '12px',
+                  fontSize: '0.75rem',
+                  fontWeight: '600',
+                  padding: '3px 10px',
+                  borderRadius: '999px',
+                  background: 'rgba(16, 185, 129, 0.14)',
+                  color: '#059669',
+                  verticalAlign: 'middle'
+                }}>
+                  Demo Sandbox
+                </span>
+              )}
+            </h2>
           </div>
           <p className="section-description">
             View active slot reservations and manage charging sessions.
@@ -89,7 +105,12 @@ function BookingsSection({ currentUser, onBookNewClick }) {
           <div className="stations-empty">
             <span className="empty-icon">🔒</span>
             <h3>Sign In Required</h3>
-            <p>Please sign in to view and manage your slot reservations.</p>
+            <p>Please sign in to view and manage your slot reservations, or explore with temporary browser-local sample data.</p>
+            {onTryDemo && (
+              <button className="btn-primary" onClick={onTryDemo} style={{ marginTop: '16px' }}>
+                Try Interactive Demo (No Sign-In Required)
+              </button>
+            )}
           </div>
         )}
 

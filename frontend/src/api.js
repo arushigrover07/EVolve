@@ -2,10 +2,121 @@ import { API_BASE_URL } from './config';
 
 const TOKEN_KEY = 'evolve_verified_session_token';
 const USER_KEY = 'evolve_current_user';
+const DEMO_MODE_KEY = 'evolve_demo_mode';
+const DEMO_USER_KEY = 'evolve_demo_user';
+const DEMO_BOOKINGS_KEY = 'evolve_demo_bookings';
+const DEMO_SESSIONS_KEY = 'evolve_demo_sessions';
 
-// In-memory fallback if localStorage is unavailable
+const DEMO_USER = {
+  id: 'demo',
+  name: 'Demo Visitor',
+  email: 'demo@sandbox.local',
+  role: 'customer',
+  isDemo: true
+};
+
+// In-memory fallback if localStorage/sessionStorage is unavailable
 let memoryToken = null;
 let memoryUser = null;
+let memoryDemoActive = false;
+let memoryDemoBookings = null;
+let memoryDemoSessions = null;
+
+function readSessionJson(key, fallback) {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const raw = sessionStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    }
+  } catch {
+    // Ignore
+  }
+  return fallback;
+}
+
+function writeSessionJson(key, value) {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(key, JSON.stringify(value));
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function createInitialDemoBookings() {
+  const now = Date.now();
+  return [
+    {
+      id: 1001,
+      user_id: 'demo',
+      charger_id: 1,
+      start_time: new Date(now + 30 * 60000).toISOString(),
+      end_time: new Date(now + 75 * 60000).toISOString(),
+      status: 'BOOKED',
+      created_at: new Date(now).toISOString(),
+      charger_type: 'DC Fast',
+      power_kw: '150.00',
+      station_id: 1,
+      station_name: 'EVolve Central Hub',
+      station_location: 'Vellore'
+    }
+  ];
+}
+
+export function isDemoMode() {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      return sessionStorage.getItem(DEMO_MODE_KEY) === 'true';
+    }
+  } catch {
+    // Ignore
+  }
+  return memoryDemoActive;
+}
+
+export function enterDemoMode() {
+  clearAuthToken();
+  memoryDemoActive = true;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(DEMO_MODE_KEY, 'true');
+      writeSessionJson(DEMO_USER_KEY, DEMO_USER);
+      if (!sessionStorage.getItem(DEMO_BOOKINGS_KEY)) {
+        const seeded = createInitialDemoBookings();
+        memoryDemoBookings = seeded;
+        writeSessionJson(DEMO_BOOKINGS_KEY, seeded);
+      }
+      if (!sessionStorage.getItem(DEMO_SESSIONS_KEY)) {
+        memoryDemoSessions = [];
+        writeSessionJson(DEMO_SESSIONS_KEY, []);
+      }
+    } else {
+      if (!memoryDemoBookings) memoryDemoBookings = createInitialDemoBookings();
+      if (!memoryDemoSessions) memoryDemoSessions = [];
+    }
+  } catch {
+    if (!memoryDemoBookings) memoryDemoBookings = createInitialDemoBookings();
+    if (!memoryDemoSessions) memoryDemoSessions = [];
+  }
+  return { ...DEMO_USER };
+}
+
+export function exitDemoMode() {
+  memoryDemoActive = false;
+  memoryDemoBookings = null;
+  memoryDemoSessions = null;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(DEMO_MODE_KEY);
+      sessionStorage.removeItem(DEMO_USER_KEY);
+      sessionStorage.removeItem(DEMO_BOOKINGS_KEY);
+      sessionStorage.removeItem(DEMO_SESSIONS_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
 
 export function getAuthToken() {
   try {
@@ -47,6 +158,9 @@ export function clearAuthToken() {
 }
 
 export function getAuthUser() {
+  if (isDemoMode()) {
+    return readSessionJson(DEMO_USER_KEY, { ...DEMO_USER });
+  }
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(USER_KEY);
@@ -79,6 +193,7 @@ export function isAuthenticated() {
 
 export function logout() {
   clearAuthToken();
+  exitDemoMode();
 }
 
 /**
@@ -242,12 +357,38 @@ export async function deleteCharger(id) {
 // ==========================================
 
 export async function getBookings() {
+  if (isDemoMode()) {
+    const list = readSessionJson(DEMO_BOOKINGS_KEY, memoryDemoBookings || []);
+    return Array.isArray(list) ? list : [];
+  }
   const res = await apiFetch('/api/bookings');
   if (!res.ok) throw new Error(`Failed to fetch bookings (${res.status})`);
   return res.json();
 }
 
 export async function createBooking(bookingData) {
+  if (isDemoMode()) {
+    const list = readSessionJson(DEMO_BOOKINGS_KEY, memoryDemoBookings || []);
+    const nextId = list.reduce((max, b) => Math.max(max, Number(b.id) || 1000), 1000) + 1;
+    const newBooking = {
+      id: nextId,
+      user_id: 'demo',
+      charger_id: bookingData.charger_id,
+      start_time: bookingData.start_time,
+      end_time: bookingData.end_time,
+      status: 'BOOKED',
+      created_at: new Date().toISOString(),
+      charger_type: bookingData.charger_type || 'DC Fast',
+      power_kw: bookingData.power_kw || '60.00',
+      station_id: bookingData.station_id || 1,
+      station_name: bookingData.station_name || 'Demo Station',
+      station_location: bookingData.station_location || 'Local Sandbox'
+    };
+    const updated = [...list, newBooking];
+    memoryDemoBookings = updated;
+    writeSessionJson(DEMO_BOOKINGS_KEY, updated);
+    return newBooking;
+  }
   const res = await apiFetch('/api/bookings', {
     method: 'POST',
     body: JSON.stringify(bookingData)
@@ -268,6 +409,15 @@ export async function updateBooking(id, bookingData) {
 }
 
 export async function deleteBooking(id) {
+  if (isDemoMode()) {
+    const list = readSessionJson(DEMO_BOOKINGS_KEY, memoryDemoBookings || []);
+    const target = list.find((b) => String(b.id) === String(id));
+    if (!target) throw new Error('Booking not found');
+    const updated = list.filter((b) => String(b.id) !== String(id));
+    memoryDemoBookings = updated;
+    writeSessionJson(DEMO_BOOKINGS_KEY, updated);
+    return { success: true, message: 'Demo booking cancelled', booking: target };
+  }
   const res = await apiFetch(`/api/bookings/${id}`, {
     method: 'DELETE'
   });
@@ -281,6 +431,22 @@ export async function deleteBooking(id) {
 // ==========================================
 
 export async function startSession(bookingId) {
+  if (isDemoMode()) {
+    const sessions = readSessionJson(DEMO_SESSIONS_KEY, memoryDemoSessions || []);
+    const nextId = sessions.reduce((max, s) => Math.max(max, Number(s.id) || 2000), 2000) + 1;
+    const session = {
+      id: nextId,
+      booking_id: bookingId,
+      start_time: new Date().toISOString(),
+      end_time: null,
+      energy_used_kwh: 0,
+      amount: 0
+    };
+    const updated = [...sessions, session];
+    memoryDemoSessions = updated;
+    writeSessionJson(DEMO_SESSIONS_KEY, updated);
+    return session;
+  }
   const res = await apiFetch('/api/sessions/start', {
     method: 'POST',
     body: JSON.stringify({ booking_id: bookingId })
@@ -291,6 +457,27 @@ export async function startSession(bookingId) {
 }
 
 export async function completeSession(id, energyUsedKwh) {
+  if (isDemoMode()) {
+    const sessions = readSessionJson(DEMO_SESSIONS_KEY, memoryDemoSessions || []);
+    const energy = Number(energyUsedKwh);
+    if (!Number.isFinite(energy) || energy < 0) {
+      throw new Error('Valid non-negative energy_used_kwh is required');
+    }
+    const amount = Number((energy * 12).toFixed(2));
+    const endTime = new Date().toISOString();
+    let completed = null;
+    const updated = sessions.map((s) => {
+      if (String(s.id) === String(id)) {
+        completed = { ...s, end_time: endTime, energy_used_kwh: energy, amount };
+        return completed;
+      }
+      return s;
+    });
+    if (!completed) throw new Error('Charging session not found');
+    memoryDemoSessions = updated;
+    writeSessionJson(DEMO_SESSIONS_KEY, updated);
+    return { success: true, message: 'Charging session completed', session: completed };
+  }
   const res = await apiFetch(`/api/sessions/${id}/complete`, {
     method: 'POST',
     body: JSON.stringify({ energy_used_kwh: energyUsedKwh })

@@ -7,7 +7,7 @@ import BookingsSection from './components/BookingsSection';
 import Footer from './components/Footer';
 import BookingModal from './components/BookingModal';
 import LoginModal from './components/LoginModal';
-import { getAuthUser, logout } from './api';
+import { getAuthUser, logout, enterDemoMode } from './api';
 
 function App() {
   const [selectedStation, setSelectedStation] = useState(null);
@@ -72,6 +72,11 @@ function App() {
           key={`bookings-${refreshKey}`}
           currentUser={currentUser}
           onBookNewClick={handleScrollToStations}
+          onTryDemo={() => {
+            const demoUser = enterDemoMode();
+            setCurrentUser(demoUser);
+            setRefreshKey((prev) => prev + 1);
+          }}
         />
       </main>
 
