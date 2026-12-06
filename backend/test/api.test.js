@@ -102,14 +102,16 @@ test("nearby coordinates validation makes no database calls", async (t) => {
   assert.equal((await request("/api/stations/nearby?latitude=91&longitude=0")).status, 400);
 });
 
+const authHeaders = () => ({ Authorization: `Bearer ${signToken({ userId: 1, role: "operator", mfaVerified: true }, TOKEN_SECRET)}` });
+
 for (const [name, body, message] of [
-  ["missing fields", {}, "user_id, charger_id, start_time, and end_time are required"],
+  ["missing fields", {}, "charger_id, start_time, and end_time are required"],
   ["invalid date", { ...booking, start_time: "invalid" }, "Invalid start_time or end_time format"],
   ["reversed times", { ...booking, end_time: booking.start_time }, "end_time must be after start_time"]
 ]) {
   test(`booking validation: ${name}`, async (t) => {
     const request = await client(t, database(t));
-    const result = await request("/api/bookings", "POST", body);
+    const result = await request("/api/bookings", "POST", body, authHeaders());
     assert.equal(result.status, 400);
     assert.deepEqual(result.body, { success: false, message });
   });
@@ -117,7 +119,7 @@ for (const [name, body, message] of [
 
 test("booking creation rejects missing charger", async (t) => {
   const request = await client(t, database(t, [{ sql: /FROM chargers/, params: [7] }]));
-  assert.equal((await request("/api/bookings", "POST", booking)).status, 404);
+  assert.equal((await request("/api/bookings", "POST", booking, authHeaders())).status, 404);
 });
 
 test("booking overlap rejects conflict without insert", async (t) => {
@@ -125,7 +127,7 @@ test("booking overlap rejects conflict without insert", async (t) => {
     { sql: /FROM chargers/, rows: [{ id: 7 }] },
     { sql: /status != 'CANCELLED'/, params: [7, booking.end_time, booking.start_time], rows: [{ id: 2 }] }
   ]));
-  const result = await request("/api/bookings", "POST", booking);
+  const result = await request("/api/bookings", "POST", booking, authHeaders());
   assert.equal(result.status, 409);
   assert.equal(result.body.message, "Charger is already booked for the selected time slot");
 });
@@ -137,7 +139,7 @@ test("booking creation preserves fields and default status", async (t) => {
     { sql: /FROM bookings/, rows: [] },
     { sql: /INSERT INTO bookings/, params: [1, 7, booking.start_time, booking.end_time, "BOOKED"], rows: [row] }
   ]));
-  const result = await request("/api/bookings", "POST", booking);
+  const result = await request("/api/bookings", "POST", booking, authHeaders());
   assert.equal(result.status, 201);
   assert.deepEqual(result.body, row);
 });
@@ -148,8 +150,8 @@ for (const path of ["/api/sessions", "/api/sessions/start"]) {
       { sql: /FROM bookings/, params: [3], rows: [{ id: 3, charger_id: 7 }] },
       { sql: /end_time IS NULL/, params: [3], rows: [{ id: 4 }] }
     ]));
-    assert.equal((await request(path, "POST", {})).status, 400);
-    const result = await request(path, "POST", { booking_id: 3 });
+    assert.equal((await request(path, "POST", {}, authHeaders())).status, 400);
+    const result = await request(path, "POST", { booking_id: 3 }, authHeaders());
     assert.equal(result.status, 409);
     assert.deepEqual(result.body.session, { id: 4 });
   });
@@ -161,7 +163,7 @@ for (const path of ["/api/sessions", "/api/sessions/start"]) {
       { sql: /UPDATE chargers SET status = 'CHARGING'/, params: [7] }
     ]);
     const request = await client(t, db);
-    const result = await request(path, "POST", { booking_id: 3 });
+    const result = await request(path, "POST", { booking_id: 3 }, authHeaders());
     assert.equal(result.status, 201);
     assert.deepEqual(result.body, { id: 4, booking_id: 3, end_time: null });
     assert.equal(db.calls[2].params[0], 3);
@@ -175,7 +177,7 @@ test("session creation retains 12 INR/kWh billing", async (t) => {
     { sql: /end_time IS NULL/ },
     { sql: /INSERT INTO charging_sessions/, params: [3, booking.start_time, booking.end_time, 2.125, 25.5], rows: [{ id: 4, amount: "25.50" }] }
   ]));
-  const result = await request("/api/sessions", "POST", { booking_id: 3, start_time: booking.start_time, end_time: booking.end_time, energy_used_kwh: 2.125 });
+  const result = await request("/api/sessions", "POST", { booking_id: 3, start_time: booking.start_time, end_time: booking.end_time, energy_used_kwh: 2.125 }, authHeaders());
   assert.equal(result.status, 201);
   assert.deepEqual(result.body, { id: 4, amount: "25.50" });
 });

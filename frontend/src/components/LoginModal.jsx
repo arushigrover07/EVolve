@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { loginUser, verifyMfaCode, setAuthToken, setAuthUser } from '../api';
 
 function LoginModal({ isOpen, onClose, onLoginSuccess }) {

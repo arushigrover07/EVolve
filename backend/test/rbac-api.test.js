@@ -716,3 +716,113 @@ test("POST /api/sessions/:id/complete input validation and tamper-resistance", a
   assert.equal(res.body.energy_used_kwh, 10);
   assert.equal(res.body.amount, 120);
 });
+
+
+test("GET /api/bookings and POST /api/bookings reject unauthenticated requests with 401", async (t) => {
+  const db = mockDb(t, []);
+  const client = await createTestClient(t, db);
+
+  const getRes = await client.request("/api/bookings", "GET");
+  assert.equal(getRes.status, 401);
+
+  const postRes = await client.request("/api/bookings", "POST", {
+    charger_id: 1,
+    start_time: "2026-12-06T10:00:00Z",
+    end_time: "2026-12-06T11:00:00Z"
+  });
+  assert.equal(postRes.status, 401);
+});
+
+test("GET /api/bookings scopes results to authenticated customer userId", async (t) => {
+  const db = mockDb(t, [
+    {
+      sql: /WHERE b\.user_id = \$1/,
+      params: [42],
+      rows: [{ id: 10, user_id: 42, status: "BOOKED" }]
+    }
+  ]);
+  const client = await createTestClient(t, db);
+  const customerToken = signToken({ userId: 42, role: "customer", mfaVerified: true }, client.testSecret);
+
+  const res = await client.request("/api/bookings", "GET", undefined, {
+    Authorization: `Bearer ${customerToken}`
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.length, 1);
+  assert.equal(res.body[0].user_id, 42);
+});
+
+test("GET /api/bookings/:id rejects customer viewing another user's booking with 403", async (t) => {
+  const db = mockDb(t, [
+    {
+      sql: /FROM bookings b/,
+      params: ["10"],
+      rows: [{ id: 10, user_id: 99, status: "BOOKED" }]
+    }
+  ]);
+  const client = await createTestClient(t, db);
+  const customerToken = signToken({ userId: 42, role: "customer", mfaVerified: true }, client.testSecret);
+
+  const res = await client.request("/api/bookings/10", "GET", undefined, {
+    Authorization: `Bearer ${customerToken}`
+  });
+  assert.equal(res.status, 403);
+});
+
+test("POST /api/bookings uses authenticated userId and ignores client-supplied user_id", async (t) => {
+  const db = mockDb(t, [
+    { sql: /FROM chargers/, params: [7], rows: [{ id: 7 }] },
+    { sql: /status != 'CANCELLED'/, rows: [] },
+    {
+      sql: /INSERT INTO bookings/,
+      params: [42, 7, "2026-12-06T10:00:00Z", "2026-12-06T11:00:00Z", "BOOKED"],
+      rows: [{ id: 15, user_id: 42, charger_id: 7, status: "BOOKED" }]
+    }
+  ]);
+  const client = await createTestClient(t, db);
+  const customerToken = signToken({ userId: 42, role: "customer", mfaVerified: true }, client.testSecret);
+
+  const res = await client.request(
+    "/api/bookings",
+    "POST",
+    {
+      user_id: 999,
+      charger_id: 7,
+      start_time: "2026-12-06T10:00:00Z",
+      end_time: "2026-12-06T11:00:00Z"
+    },
+    { Authorization: `Bearer ${customerToken}` }
+  );
+  assert.equal(res.status, 201);
+  assert.equal(res.body.user_id, 42);
+});
+
+test("DELETE /api/bookings/:id allows customer to cancel own booking and blocks others with 403", async (t) => {
+  const db = mockDb(t, [
+    { sql: /SELECT user_id FROM bookings WHERE id = \$1/, params: ["10"], rows: [{ user_id: 42 }] },
+    { sql: /DELETE FROM bookings WHERE id = \$1/, params: ["10"], rows: [{ id: 10, user_id: 42 }] },
+    { sql: /SELECT user_id FROM bookings WHERE id = \$1/, params: ["11"], rows: [{ user_id: 99 }] }
+  ]);
+  const client = await createTestClient(t, db);
+  const customerToken = signToken({ userId: 42, role: "customer", mfaVerified: true }, client.testSecret);
+
+  const ownRes = await client.request("/api/bookings/10", "DELETE", undefined, {
+    Authorization: `Bearer ${customerToken}`
+  });
+  assert.equal(ownRes.status, 200);
+  assert.equal(ownRes.body.success, true);
+
+  const otherRes = await client.request("/api/bookings/11", "DELETE", undefined, {
+    Authorization: `Bearer ${customerToken}`
+  });
+  assert.equal(otherRes.status, 403);
+});
+
+test("Session endpoints reject unauthenticated requests with 401", async (t) => {
+  const db = mockDb(t, []);
+  const client = await createTestClient(t, db);
+
+  assert.equal((await client.request("/api/sessions", "GET")).status, 401);
+  assert.equal((await client.request("/api/sessions", "POST", { booking_id: 1 })).status, 401);
+  assert.equal((await client.request("/api/sessions/start", "POST", { booking_id: 1 })).status, 401);
+});

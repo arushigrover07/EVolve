@@ -133,23 +133,42 @@ export async function apiFetch(endpoint, options = {}) {
     }
   }
 
-  try {
-    const response = await fetch(url, {
-      ...restOptions,
-      headers: requestHeaders
-    });
+  const method = (restOptions.method || 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' ? 3 : 1;
 
-    // Handle token expiry / invalidation gracefully: clear state on 401 from protected routes
-    if (response.status === 401 && !url.includes('/api/login') && !url.includes('/api/mfa/verify')) {
-      clearAuthToken();
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const response = await fetch(url, {
+        ...restOptions,
+        headers: requestHeaders
+      });
+
+      // Retry transient gateway/cold-start errors on idempotent GET requests
+      if (method === 'GET' && [502, 503, 504].includes(response.status) && attempt < maxAttempts) {
+        if (typeof setTimeout === 'function') {
+          await new Promise((r) => setTimeout(r, attempt * 1500));
+        }
+        continue;
+      }
+
+      // Handle token expiry / invalidation gracefully: clear state on 401 from protected routes
+      if (response.status === 401 && !url.includes('/api/login') && !url.includes('/api/mfa/verify')) {
+        clearAuthToken();
+      }
+
+      return response;
+    } catch (err) {
+      if (method === 'GET' && attempt < maxAttempts) {
+        if (typeof setTimeout === 'function') {
+          await new Promise((r) => setTimeout(r, attempt * 1500));
+        }
+        continue;
+      }
+      const cleanMsg = err && err.message
+        ? err.message.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+        : 'Network request failed';
+      throw new Error(cleanMsg, { cause: err });
     }
-
-    return response;
-  } catch (err) {
-    const cleanMsg = err && err.message
-      ? err.message.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
-      : 'Network request failed';
-    throw new Error(cleanMsg);
   }
 }
 

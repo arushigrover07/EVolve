@@ -51,6 +51,7 @@ function createApp({ db, instanceId = randomUUID(), logger = console, authSecret
   // Security middlewares bound to the app instance's token secret
   const requireAuth = authenticateToken(authSecret);
   const requireRole = (...roles) => authorizeRoles(...roles);
+  const isRegularUserRole = (role) => role === "user" || role === "customer";
   // Liveness only: does not query the database or imply database readiness.
   app.get("/health", (req, res) => res.json({ status: "ok" }));
   app.get("/api/instance", (req, res) => res.json({ instanceId }));
@@ -727,9 +728,10 @@ app.post("/api/mfa/confirm", requireAuth, async (req, res) => {
 // BOOKINGS CRUD ENDPOINTS
 // ==========================================
 
-// 1. GET /api/bookings - Fetch all bookings with charger & station details
-app.get("/api/bookings", async (req, res) => {
+// 1. GET /api/bookings - Fetch bookings (Authenticated: regular users see own bookings; operator/admin see all)
+app.get("/api/bookings", requireAuth, requireRole("operator", "admin", "user", "customer"), async (req, res) => {
   try {
+    const isRegular = isRegularUserRole(req.user.role);
     const queryText = `
       SELECT 
         b.id,
@@ -747,9 +749,12 @@ app.get("/api/bookings", async (req, res) => {
       FROM bookings b
       LEFT JOIN chargers c ON b.charger_id = c.id
       LEFT JOIN stations s ON c.station_id = s.id
+      ${isRegular ? "WHERE b.user_id = $1" : ""}
       ORDER BY b.id ASC
     `;
-    const result = await db.query(queryText);
+    const result = isRegular
+      ? await db.query(queryText, [req.user.userId])
+      : await db.query(queryText);
     res.json(result.rows);
   } catch (error) {
     logError(logger, "Error fetching bookings:", error);
@@ -761,8 +766,8 @@ app.get("/api/bookings", async (req, res) => {
   }
 });
 
-// 2. GET /api/bookings/:id - Fetch single booking by ID
-app.get("/api/bookings/:id", async (req, res) => {
+// 2. GET /api/bookings/:id - Fetch single booking by ID (Authenticated with ownership check)
+app.get("/api/bookings/:id", requireAuth, requireRole("operator", "admin", "user", "customer"), async (req, res) => {
   const { id } = req.params;
   try {
     const queryText = `
@@ -791,7 +796,14 @@ app.get("/api/bookings/:id", async (req, res) => {
         message: "Booking not found"
       });
     }
-    res.json(result.rows[0]);
+    const booking = result.rows[0];
+    if (isRegularUserRole(req.user.role) && booking.user_id !== req.user.userId) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: you can only view your own bookings"
+      });
+    }
+    res.json(booking);
   } catch (error) {
     logError(logger, "Error fetching booking:", error);
     res.status(500).json({
@@ -802,14 +814,15 @@ app.get("/api/bookings/:id", async (req, res) => {
   }
 });
 
-// 3. POST /api/bookings - Create a new booking
-app.post("/api/bookings", async (req, res) => {
-  const { user_id, charger_id, start_time, end_time, status = "BOOKED" } = req.body;
+// 3. POST /api/bookings - Create a new booking (Authenticated; always uses verified token userId)
+app.post("/api/bookings", requireAuth, requireRole("operator", "admin", "user", "customer"), async (req, res) => {
+  const { charger_id, start_time, end_time, status = "BOOKED" } = req.body;
+  const authenticatedUserId = req.user.userId;
 
-  if (!user_id || !charger_id || !start_time || !end_time) {
+  if (!charger_id || !start_time || !end_time) {
     return res.status(400).json({
       success: false,
-      message: "user_id, charger_id, start_time, and end_time are required"
+      message: "charger_id, start_time, and end_time are required"
     });
   }
 
@@ -857,7 +870,7 @@ app.post("/api/bookings", async (req, res) => {
 
     const result = await db.query(
       "INSERT INTO bookings (user_id, charger_id, start_time, end_time, status) VALUES ($1, $2, $3, $4, $5) RETURNING *",
-      [user_id, charger_id, start_time, end_time, status]
+      [authenticatedUserId, charger_id, start_time, end_time, status]
     );
     res.status(201).json(result.rows[0]);
   } catch (error) {
@@ -870,8 +883,8 @@ app.post("/api/bookings", async (req, res) => {
   }
 });
 
-// 4. PUT /api/bookings/:id - Update an existing booking by ID (Restricted: operator, admin, or owning user)
-app.put("/api/bookings/:id", requireAuth, requireRole("operator", "admin", "user"), async (req, res) => {
+// 4. PUT /api/bookings/:id - Update an existing booking by ID (Restricted: operator, admin, or owning user/customer)
+app.put("/api/bookings/:id", requireAuth, requireRole("operator", "admin", "user", "customer"), async (req, res) => {
   const { id } = req.params;
   const { user_id, charger_id, start_time, end_time, status = "BOOKED" } = req.body;
 
@@ -900,8 +913,8 @@ app.put("/api/bookings/:id", requireAuth, requireRole("operator", "admin", "user
   }
 
   try {
-    // If regular user, ensure they only modify their own booking
-    if (req.user.role === "user") {
+    // If regular user/customer, ensure they only modify their own booking
+    if (isRegularUserRole(req.user.role)) {
       const existing = await db.query("SELECT user_id FROM bookings WHERE id = $1", [id]);
       if (existing.rows.length === 0) {
         return res.status(404).json({ success: false, message: "Booking not found" });
@@ -911,7 +924,7 @@ app.put("/api/bookings/:id", requireAuth, requireRole("operator", "admin", "user
       }
     }
 
-    const targetUserId = req.user.role === "user" ? req.user.userId : (user_id || req.user.userId);
+    const targetUserId = isRegularUserRole(req.user.role) ? req.user.userId : (user_id || req.user.userId);
 
     const result = await db.query(
       "UPDATE bookings SET user_id = $1, charger_id = $2, start_time = $3, end_time = $4, status = $5 WHERE id = $6 RETURNING *",
@@ -936,12 +949,12 @@ app.put("/api/bookings/:id", requireAuth, requireRole("operator", "admin", "user
   }
 });
 
-// 5. DELETE /api/bookings/:id - Delete a booking by ID (Restricted: operator, admin, or owning user)
-app.delete("/api/bookings/:id", requireAuth, requireRole("operator", "admin", "user"), async (req, res) => {
+// 5. DELETE /api/bookings/:id - Delete a booking by ID (Restricted: operator, admin, or owning user/customer)
+app.delete("/api/bookings/:id", requireAuth, requireRole("operator", "admin", "user", "customer"), async (req, res) => {
   const { id } = req.params;
   try {
-    // If regular user, ensure they only delete their own booking
-    if (req.user.role === "user") {
+    // If regular user/customer, ensure they only delete their own booking
+    if (isRegularUserRole(req.user.role)) {
       const existing = await db.query("SELECT user_id FROM bookings WHERE id = $1", [id]);
       if (existing.rows.length === 0) {
         return res.status(404).json({ success: false, message: "Booking not found" });
@@ -982,9 +995,10 @@ app.delete("/api/bookings/:id", requireAuth, requireRole("operator", "admin", "u
 // CHARGING SESSIONS CRUD ENDPOINTS
 // ==========================================
 
-// 1. GET /api/sessions - Fetch all charging sessions with booking, charger & station details
-app.get("/api/sessions", async (req, res) => {
+// 1. GET /api/sessions - Fetch charging sessions (Authenticated: regular users see own; operator/admin see all)
+app.get("/api/sessions", requireAuth, requireRole("operator", "admin", "user", "customer"), async (req, res) => {
   try {
+    const isRegular = isRegularUserRole(req.user.role);
     const queryText = `
       SELECT 
         cs.id,
@@ -1006,9 +1020,12 @@ app.get("/api/sessions", async (req, res) => {
       LEFT JOIN bookings b ON cs.booking_id = b.id
       LEFT JOIN chargers c ON b.charger_id = c.id
       LEFT JOIN stations s ON c.station_id = s.id
+      ${isRegular ? "WHERE b.user_id = $1" : ""}
       ORDER BY cs.id ASC
     `;
-    const result = await db.query(queryText);
+    const result = isRegular
+      ? await db.query(queryText, [req.user.userId])
+      : await db.query(queryText);
     res.json(result.rows);
   } catch (error) {
     logError(logger, "Error fetching charging sessions:", error);
@@ -1020,8 +1037,8 @@ app.get("/api/sessions", async (req, res) => {
   }
 });
 
-// 2. GET /api/sessions/:id - Fetch single charging session by ID
-app.get("/api/sessions/:id", async (req, res) => {
+// 2. GET /api/sessions/:id - Fetch single charging session by ID (Authenticated with ownership check)
+app.get("/api/sessions/:id", requireAuth, requireRole("operator", "admin", "user", "customer"), async (req, res) => {
   const { id } = req.params;
   try {
     const queryText = `
@@ -1054,7 +1071,14 @@ app.get("/api/sessions/:id", async (req, res) => {
         message: "Charging session not found"
       });
     }
-    res.json(result.rows[0]);
+    const session = result.rows[0];
+    if (isRegularUserRole(req.user.role) && session.user_id !== req.user.userId) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: you can only view your own charging sessions"
+      });
+    }
+    res.json(session);
   } catch (error) {
     logError(logger, "Error fetching charging session:", error);
     res.status(500).json({
@@ -1065,8 +1089,8 @@ app.get("/api/sessions/:id", async (req, res) => {
   }
 });
 
-// 3. POST /api/sessions - Create/start a new charging session
-app.post("/api/sessions", async (req, res) => {
+// 3. POST /api/sessions - Create/start a new charging session (Authenticated with ownership check)
+app.post("/api/sessions", requireAuth, requireRole("operator", "admin", "user", "customer"), async (req, res) => {
   const { booking_id, start_time = new Date().toISOString(), end_time = null, energy_used_kwh = 0 } = req.body;
 
   if (!booking_id) {
@@ -1095,6 +1119,12 @@ app.post("/api/sessions", async (req, res) => {
     }
 
     const booking = bookingRes.rows[0];
+    if (isRegularUserRole(req.user.role) && booking.user_id !== req.user.userId) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: you can only start sessions for your own bookings"
+      });
+    }
 
     // 2. Check if active session already exists for this booking
     const activeCheck = await db.query(
@@ -1133,8 +1163,8 @@ app.post("/api/sessions", async (req, res) => {
   }
 });
 
-// POST /api/sessions/start - Start a charging session for a booking
-app.post("/api/sessions/start", async (req, res) => {
+// POST /api/sessions/start - Start a charging session for a booking (Authenticated with ownership check)
+app.post("/api/sessions/start", requireAuth, requireRole("operator", "admin", "user", "customer"), async (req, res) => {
   const { booking_id } = req.body;
   if (!booking_id) {
     return res.status(400).json({ success: false, message: "booking_id is required" });
@@ -1147,6 +1177,12 @@ app.post("/api/sessions/start", async (req, res) => {
     }
 
     const booking = bookingRes.rows[0];
+    if (isRegularUserRole(req.user.role) && booking.user_id !== req.user.userId) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: you can only start sessions for your own bookings"
+      });
+    }
 
     const activeCheck = await db.query(
       "SELECT * FROM charging_sessions WHERE booking_id = $1 AND end_time IS NULL",
@@ -1179,8 +1215,8 @@ app.post("/api/sessions/start", async (req, res) => {
 });
 
 // POST /api/sessions/:id/complete - Complete a session and calculate final bill (₹12/kWh)
-// Restricted: operator, admin, or owning user
-app.post("/api/sessions/:id/complete", requireAuth, requireRole("operator", "admin", "user"), async (req, res) => {
+// Restricted: operator, admin, or owning user/customer
+app.post("/api/sessions/:id/complete", requireAuth, requireRole("operator", "admin", "user", "customer"), async (req, res) => {
   const { id } = req.params;
 
   if (!/^\d+$/.test(String(id)) || Number(id) <= 0) {
@@ -1224,8 +1260,8 @@ app.post("/api/sessions/:id/complete", requireAuth, requireRole("operator", "adm
 
     const session = sessionCheck.rows[0];
 
-    // Ownership check for regular users: cannot complete another user's session
-    if (req.user.role === "user") {
+    // Ownership check for regular users/customers: cannot complete another user's session
+    if (isRegularUserRole(req.user.role)) {
       if (!session.user_id || session.user_id !== req.user.userId) {
         return res.status(403).json({
           success: false,

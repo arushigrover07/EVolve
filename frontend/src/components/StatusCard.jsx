@@ -1,4 +1,3 @@
-import React from 'react';
 
 function StatusCard({ title, value, unit = '', statusText, statusType = 'normal', icon, subtitle }) {
   return (

@@ -1,37 +1,38 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { getBookings, deleteBooking } from '../api';
 
 function BookingsSection({ currentUser, onBookNewClick }) {
   const [bookings, setBookings] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(currentUser));
   const [error, setError] = useState(null);
   const [cancellingId, setCancellingId] = useState(null);
   const [actionError, setActionError] = useState(null);
 
-  const fetchBookingsList = async (isMounted = true) => {
-    try {
-      setLoading(true);
-      setError(null);
-      const data = await getBookings();
-      if (isMounted && Array.isArray(data)) {
-        setBookings(data);
-      }
-    } catch (err) {
-      if (isMounted) {
-        setError(err.message || 'Unable to connect to backend server');
-      }
-    } finally {
-      if (isMounted) {
-        setLoading(false);
-      }
-    }
-  };
-
   useEffect(() => {
+    if (!currentUser) {
+      return;
+    }
     let isMounted = true;
-    fetchBookingsList(isMounted);
+    (async () => {
+      try {
+        setLoading(true);
+        setError(null);
+        const data = await getBookings();
+        if (isMounted && Array.isArray(data)) {
+          setBookings(data);
+        }
+      } catch (err) {
+        if (isMounted) {
+          setError(err.message || 'Unable to connect to backend server');
+        }
+      } finally {
+        if (isMounted) {
+          setLoading(false);
+        }
+      }
+    })();
     return () => { isMounted = false; };
-  }, []);
+  }, [currentUser]);
 
   const handleCancelBooking = async (bookingId) => {
     setActionError(null);
@@ -83,8 +84,17 @@ function BookingsSection({ currentUser, onBookNewClick }) {
           </div>
         )}
 
+        {/* Unauthenticated State */}
+        {!currentUser && (
+          <div className="stations-empty">
+            <span className="empty-icon">🔒</span>
+            <h3>Sign In Required</h3>
+            <p>Please sign in to view and manage your slot reservations.</p>
+          </div>
+        )}
+
         {/* Loading State */}
-        {loading && (
+        {currentUser && loading && (
           <div className="stations-loading">
             <div className="spinner"></div>
             <p>Loading bookings from EVolve Cloud...</p>
@@ -92,7 +102,7 @@ function BookingsSection({ currentUser, onBookNewClick }) {
         )}
 
         {/* Error State */}
-        {error && !loading && (
+        {currentUser && error && !loading && (
           <div className="stations-error">
             <span className="error-icon">⚠️</span>
             <h3>Unable to Load Bookings</h3>
@@ -101,7 +111,7 @@ function BookingsSection({ currentUser, onBookNewClick }) {
         )}
 
         {/* Empty State */}
-        {!loading && !error && bookings.length === 0 && (
+        {currentUser && !loading && !error && bookings.length === 0 && (
           <div className="stations-empty">
             <span className="empty-icon">📅</span>
             <h3>No Bookings Found</h3>
@@ -115,7 +125,7 @@ function BookingsSection({ currentUser, onBookNewClick }) {
         )}
 
         {/* Bookings List / Grid */}
-        {!loading && !error && bookings.length > 0 && (
+        {currentUser && !loading && !error && bookings.length > 0 && (
           <div className="bookings-grid">
             {bookings.map((booking) => (
               <div key={booking.id} className="booking-card">

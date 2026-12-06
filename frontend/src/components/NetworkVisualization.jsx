@@ -1,4 +1,3 @@
-import React from 'react';
 
 function NetworkVisualization() {
   // Sample hourly demand profile data (CSS-only bar visualization)

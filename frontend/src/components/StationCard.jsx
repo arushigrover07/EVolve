@@ -1,4 +1,3 @@
-import React from 'react';
 
 function StationCard({ station, onBookClick }) {
   const isAvailable = station.status === 'ACTIVE' || station.status === 'Available';

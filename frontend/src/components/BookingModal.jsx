@@ -1,48 +1,35 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { getChargers, createBooking, startSession, completeSession } from '../api';
 
 function BookingModal({ station, currentUser, onClose, onBookingSuccess }) {
   const [chargersList, setChargersList] = useState(
     station && station.chargers && station.chargers.length > 0 ? station.chargers : []
   );
-  const [loadingChargers, setLoadingChargers] = useState(chargersList.length === 0);
 
   useEffect(() => {
     let isMounted = true;
     async function fetchModalChargers() {
       if (!station || !station.id) return;
       try {
-        setLoadingChargers(true);
         const data = await getChargers(station.id);
         if (isMounted && Array.isArray(data) && data.length > 0) {
           setChargersList(data);
         }
-      } catch (err) {
+      } catch {
         // Fallback gracefully to default plugs
-      } finally {
-        if (isMounted) {
-          setLoadingChargers(false);
-        }
       }
     }
 
     fetchModalChargers();
     return () => { isMounted = false; };
-  }, [station?.id]);
+  }, [station]);
 
   const availableChargers = chargersList.filter((c) => c.status === 'AVAILABLE');
+  const defaultChargerId = availableChargers.length > 0
+    ? availableChargers[0].id
+    : (chargersList.length > 0 ? chargersList[0].id : 1);
 
-  const [selectedChargerId, setSelectedChargerId] = useState(null);
-
-  useEffect(() => {
-    if (availableChargers.length > 0) {
-      setSelectedChargerId(availableChargers[0].id);
-    } else if (chargersList.length > 0) {
-      setSelectedChargerId(chargersList[0].id);
-    } else {
-      setSelectedChargerId(1);
-    }
-  }, [chargersList]);
+  const [selectedChargerId, setSelectedChargerId] = useState(defaultChargerId);
 
   const [duration, setDuration] = useState(45); // minutes
 
