@@ -92,6 +92,12 @@ function App() {
           onBookingSuccess={() => {
             setRefreshKey((prev) => prev + 1);
           }}
+          onLoginClick={() => setIsLoginOpen(true)}
+          onTryDemo={() => {
+            const demoUser = enterDemoMode();
+            setCurrentUser(demoUser);
+            setRefreshKey((prev) => prev + 1);
+          }}
         />
       )}
 

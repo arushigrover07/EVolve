@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { getChargers, createBooking, startSession, completeSession } from '../api';
 
-function BookingModal({ station, currentUser, onClose, onBookingSuccess }) {
+function BookingModal({ station, currentUser, onClose, onBookingSuccess, onLoginClick, onTryDemo }) {
   const [chargersList, setChargersList] = useState(
     station && station.chargers && station.chargers.length > 0 ? station.chargers : []
   );
@@ -49,6 +49,10 @@ function BookingModal({ station, currentUser, onClose, onBookingSuccess }) {
   // 1. Confirm Booking
   const handleConfirmBooking = async (e) => {
     e.preventDefault();
+    if (!currentUser) {
+      setError('Please sign in or enter Interactive Demo Mode to book a charging slot.');
+      return;
+    }
     if (!selectedChargerId) {
       setError('Please select a charger unit.');
       return;
@@ -173,7 +177,39 @@ function BookingModal({ station, currentUser, onClose, onBookingSuccess }) {
               </div>
             )}
 
-            <form onSubmit={handleConfirmBooking} className="booking-form">
+            {!currentUser ? (
+              <div className="stations-empty" style={{ padding: '24px 16px' }}>
+                <span className="empty-icon">🔒</span>
+                <h3>Sign In Required</h3>
+                <p style={{ marginBottom: '16px' }}>
+                  Sign in to reserve a charging slot, or explore with temporary browser-local sample data.
+                </p>
+                <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                  {onLoginClick && (
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => {
+                        onClose();
+                        onLoginClick();
+                      }}
+                    >
+                      Sign In
+                    </button>
+                  )}
+                  {onTryDemo && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={onTryDemo}
+                    >
+                      Try Interactive Demo
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+<form onSubmit={handleConfirmBooking} className="booking-form">
               <div className="form-group">
                 <label className="form-label">Select Charger Unit</label>
                 <div className="slot-grid">
@@ -242,6 +278,7 @@ function BookingModal({ station, currentUser, onClose, onBookingSuccess }) {
                 </button>
               </div>
             </form>
+            )}
           </div>
         )}
 
